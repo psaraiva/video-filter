@@ -1,0 +1,8 @@
+.git
+.gitignore
+.vscode
+*.test
+*mocks/
+*_test.go
+.dockerignore
+Dockerfile

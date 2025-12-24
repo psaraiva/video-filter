@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Video Filter</title>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <style>
+        body { background: #1a1a1a; color: white; font-family: sans-serif; text-align: center; }
+        video { width: 80%; max-width: 800px; border: 2px solid #333; margin-top: 20px; border-radius: 8px; }
+        .controls { margin: 20px auto; padding: 15px; background: #2a2a2a; width: fit-content; border-radius: 8px; }
+        .info { margin-top: 10px; color: #aaa; font-size: 0.9em; }
+        label { margin: 0 10px; cursor: pointer; }
+        .session-badge { background: #444; padding: 2px 8px; border-radius: 4px; color: #00ff00; }
+    </style>
+</head>
+<body>
+    <h1>Streaming Custom</h1>
+
+    <div class="controls">
+        <strong>Filter:</strong>
+        <label><input type="radio" name="filter" value="original" checked onchange="applyFilter(this.value)"> Original</label>
+        <label><input type="radio" name="filter" value="blur" onchange="applyFilter(this.value)"> Blur</label>
+        <label><input type="radio" name="filter" value="block" onchange="applyFilter(this.value)"> Block (Black Box)</label>
+    </div>
+
+    <video id="video" controls></video>
+
+    <div class="info">
+        Status: <span id="status">Starting session...</span> | 
+        ID Session: <strong id="session-id" class="session-badge">---</strong>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const statusTxt = document.getElementById('status');
+        const sessionTxt = document.getElementById('session-id');
+        let currentSessionID = "";
+        let currentFilter = "original";
+        let hls = null;
+        let isSwitching = false;
+
+        async function initLab() {
+            try {
+                const response = await fetch('/init');
+                const data = await response.json();
+
+                currentSessionID = data.sessionID;
+                currentFilter = data.filterType;
+
+                sessionTxt.innerText = currentSessionID;
+                statusTxt.innerText = "Session active (" + currentFilter + ")";
+
+                const radioToSelect = document.querySelector(`input[name="filter"][value="${currentFilter}"]`);
+                if (radioToSelect) {
+                    radioToSelect.checked = true;
+                }
+
+                const baseVideo = "spider";
+                const virtualID = currentFilter === "original" ? `${baseVideo}-original` : `${baseVideo}-${currentFilter}`;
+
+                startStreaming(virtualID, currentSessionID);
+            } catch (err) {
+                statusTxt.innerText = "Error connect";
+                console.error(err);
+            }
+        }
+
+        function initHlsPlayer(src, seekTime = 0, autoPlay = false) {
+            if (Hls.isSupported()) {
+                if (hls) {
+                    hls.stopLoad();
+                    hls.detachMedia();
+                    hls.destroy();
+                    hls = null;
+                }
+
+                hls = new Hls({
+                    autoStartLoad: autoPlay,
+                    maxBufferLength: 0.5,
+                    maxMaxBufferLength: 1,
+                    manifestLoadingMaxRetry: 0,
+                    levelLoadingMaxRetry: 0,
+                    enableWorker: true,
+                    startFragPrefetch: false
+                });
+
+                setupHlsLogs(hls);
+                hls.attachMedia(video);
+
+                hls.on(Hls.Events.MEDIA_ATTACHED, () => {
+                    hls.loadSource(src);
+                });
+
+                hls.once(Hls.Events.MANIFEST_PARSED, () => {
+                    if (seekTime > 0) video.currentTime = seekTime;
+                    if (autoPlay) video.play();
+                });
+
+                video.onplay = () => { if (hls) hls.startLoad(); };
+                video.onpause = () => { if (hls) hls.stopLoad(); };
+            }
+        }
+
+        function setupHlsLogs(hlsInstance) {
+            hlsInstance.on(Hls.Events.FRAG_LOADING, (event, data) => {
+                const pathParts = data.frag.relurl.split('/');
+                const folderInUse = pathParts[2];
+            });
+        }
+
+        function startStreaming(videoId, sid) {
+            const videoSrc = `/playlist/${videoId}?session=${sid}`;
+            initHlsPlayer(videoSrc, 0, false);
+        }
+
+        async function applyFilter(filterType) {
+            if (!currentSessionID || isSwitching) return;
+            isSwitching = true;
+
+            statusTxt.innerText = "Switching to " + filterType + "...";
+
+            currentFilter = filterType;
+            const baseVideo = "spider";
+            const virtualID = filterType === "original" ? `${baseVideo}-original` : `${baseVideo}-${filterType}`;
+            const newVideoSrc = `/playlist/${virtualID}?session=${currentSessionID}&t=${Date.now()}`;
+            const currentTime = video.currentTime;
+            const isPlaying = !video.paused;
+
+            await fetch(`/apply-filter?session=${currentSessionID}&type=${filterType}`, { method: 'POST' });
+
+            statusTxt.innerText = "Session active (" + filterType + ")";
+
+            initHlsPlayer(newVideoSrc, currentTime, isPlaying);
+
+            hls.once(Hls.Events.MANIFEST_PARSED, () => {
+                video.currentTime = currentTime;
+                isSwitching = false;
+            });
+        }
+
+        initLab();
+    </script>
+</body>
+</html>
